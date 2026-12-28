@@ -4,3 +4,7 @@
 __pycache__/
 *.pyc
 .venv/
+
+# Local acoustic recordings and build outputs
+signal_processingV2/dataset/raw/
+firmware/.pio/
