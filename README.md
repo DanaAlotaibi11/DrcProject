@@ -1,6 +1,6 @@
 # EchoFlow
 
-EchoFlow is a prototype for detecting potential water tank leaks using four INMP441 microphones, an ESP32, and a Python acoustic classifier. The current prototype uses audio only. Older documentation may refer to VibraTank, VibraFlow, or ThermaTank.
+EchoFlow is a prototype for detecting potential water tank leaks using four INMP441 microphones, an ESP32, and a Python acoustic classifier. The current prototype uses audio only.
 
 ## Run the detector
 
