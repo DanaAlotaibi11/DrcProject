@@ -1,71 +1,19 @@
-# VibraTank
+# EchoFlow
 
-**Low-Cost Water Tank Leak Detection Using Sound and Vibration**
+EchoFlow is a prototype for detecting potential water tank leaks using four INMP441 microphones, an ESP32, and a Python acoustic classifier. The current prototype uses audio only. Older documentation may refer to VibraTank, VibraFlow, or ThermaTank.
 
-VibraFlow is a low-cost prototype designed to detect potential water tank leaks by analyzing sound and vibration signals and displaying the results on a simple dashboard.
+## Run the detector
 
-## Problem
+From the repository root:
 
-Small water tank leaks can be difficult to detect visually. If left unnoticed, they may lead to water loss and further damage. Therefore, a low-cost early-warning system is needed to monitor unusual changes and alert the user when an inspection may be required.
-
-## Proposed Solution
-
-The system uses:
-
-- Two `INMP441` microphones to capture sound from different points.
-- A `Piezo` vibration sensor to measure vibrations on the tank wall.
-- An `ESP32` board to collect the sensor readings and send them to a computer.
-- Python software to process and analyze the signals.
-- A dashboard to display readings and alerts.
-
-The system combines sound and vibration readings and displays one of the following conditions:
-
-- `Normal` — No unusual indicators are detected.
-- `Potential Leak` — Unusual indicators are detected and further inspection is recommended.
-
-## MVP Objectives
-
-- Read the sensor signals reliably.
-- Record data from normal and controlled-leak conditions.
-- Compare sound and vibration features between both conditions.
-- Develop an initial detection method using thresholds.
-- Display sensor readings, system status, and alerts on a dashboard.
-
-> VibraFlow is an early-warning prototype. It does not identify the exact location of a leak and does not replace a professional inspection.
-
-## Required Components
-
-- ESP32 Development Board
-- 2 × INMP441 Microphones
-- Piezo Vibration Sensor Module with Analog Output (AO)
-- Breadboard
-- Jumper Wires
-- USB Cable
-- Test Tank, Valve, and Tube
-- Laptop
-
-**Maximum MVP budget: 400 SAR.**
-
-## Technologies
-
-- ESP32 / Arduino IDE
-- Python
-- Digital Signal Processing
-- Serial Communication
-- Dashboard Development
-
-## Project Structure
-
-```text
-VibraFlow/
-├── esp32/             # ESP32 code and sensor readings
-├── signal_processing/ # Sound and vibration signal processing
-├── dashboard/         # Readings, system status, and alerts interface
-├── dataset/           # Experimental data and documentation
-├── tests/             # System and software tests
-└── docs/              # Wiring diagrams and project documentationالتوصيلات والتوثيق
+```sh
+cd signal_processingV2
+python -m pip install -r requirements.txt
+python predict_leak.py --port COM4 --duration 10
 ```
 
-## حالة المشروع
+Replace COM4 with the ESP32 port and close the Serial Monitor before running. The ESP32 must run the compatible binary-streaming sketch. The live display reports the mean of the latest five complete analysis windows once enough audio arrives. The final summary uses all complete windows in the session.
 
-المشروع حاليًا في مرحلة تجهيز واختبار الـMVP خلال ثمانية أسابيع. راجع ملف [PLAN.md](PLAN.md) للاطلاع على الخطة، وملف [TASKS.md](TASKS.md) لمهام الفريق.
+To analyze a recording you already have, run `python predict_leak.py --file path/to/recording.npz`. This mode reports individual windows and a session summary.
+
+The bundled `model.npz` is preliminary. Live hardware behavior and detection performance on new sessions still need validation. Raw recordings are not published with this branch. To retrain, supply the locally collected dataset described in [the acquisition notes](signal_processingV2/README_NEW.md) and run `python train.py` from `signal_processingV2`.
