@@ -39,7 +39,7 @@ class EchoFlowIntegrationTests(unittest.TestCase):
         self.assertEqual(row["mic1"], 140)
         self.assertNotIn("vibration", row)
 
-    def dashboard(self, rows):
+    def dashboard(self, rows, placement=None):
         class Query:
             def select(self, columns):
                 if "vibration" in columns:
@@ -61,6 +61,8 @@ class EchoFlowIntegrationTests(unittest.TestCase):
         st.cache_resource.clear()
         app.secrets["SUPABASE_URL"] = "https://local-fixture.invalid"
         app.secrets["SUPABASE_KEY"] = "synthetic"
+        if placement is not None:
+            app.secrets["ECHOFLOW_MIC_SIDES"] = placement
         fake = SimpleNamespace(create_client=lambda *_: SimpleNamespace(table=lambda _: Query()))
         with patch.dict(sys.modules, {"supabase": fake}):
             app.run(timeout=20)
@@ -85,6 +87,23 @@ class EchoFlowIntegrationTests(unittest.TestCase):
         self.assertIn("No recent decision", output)
         self.assertNotIn("Normal operation", output)
         self.assertTrue(app.info)
+
+    def test_likely_side_only_when_mapped_and_consistent(self):
+        now = datetime.now(timezone.utc)
+        rows = [
+            dict(id=i, created_at=(now - timedelta(seconds=4-i)).isoformat(),
+                 status="Potential Leak", mic1=15, mic2=140, mic3=10, mic4=20)
+            for i in range(3)
+        ]
+        mapping = ["left", "right", "front", "rear"]
+        _, mapped = self.dashboard(rows, mapping)
+        self.assertIn("Possible leak on the right side", mapped)
+        _, unmapped = self.dashboard(rows)
+        self.assertNotIn("side</h1>", unmapped)
+        rows[-1]["mic1"] = 136
+        _, ambiguous = self.dashboard(rows, mapping)
+        self.assertIn("Possible leak</h1>", ambiguous)
+        self.assertNotIn("side</h1>", ambiguous)
 
 
 if __name__ == "__main__":

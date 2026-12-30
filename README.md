@@ -53,3 +53,20 @@ existing rolling model decision. The UI polls every three seconds. Microphone
 values are changes from measured normal RMS, not leak probabilities or dB.
 An old decision is not presented as current. The dashboard cannot produce live
 alerts while the detector process or microphone stream is stopped.
+
+### Optional: show the likely leak side
+
+In the Streamlit secrets set `ECHOFLOW_MIC_SIDES` to four labels in the
+physical order Mic 1, Mic 2, Mic 3, Mic 4. Allowed labels are `left`,
+`right`, `front` and `rear`; repeated labels are allowed for microphones
+covering the same side. Use the actual installation positions, with a fixed
+front-facing orientation. With no mapping, the dashboard still shows the
+general leak alert.
+
+During a model leak alert, the dashboard estimates a side by comparing the
+calibrated changes from normal, averaged within each side. It names a side
+only when three consecutive alert readings agree and the same side is at
+least 25 percentage points above both its normal level and the next side.
+Missing or ambiguous readings leave the alert unspecific. This threshold is
+a prototype heuristic: test it against controlled leaks at known sides and
+ambient noise before using it operationally. A side is not a confirmed location.

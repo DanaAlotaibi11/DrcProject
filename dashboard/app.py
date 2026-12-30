@@ -4,6 +4,7 @@ import html
 from datetime import timedelta
 
 import pandas as pd
+import numpy as np
 import plotly.graph_objects as go
 import streamlit as st
 from supabase import create_client
@@ -14,6 +15,9 @@ GREEN, RED = "#006f68", "#a83748"
 MAX_GAP = pd.Timedelta(seconds=5)
 STALE = pd.Timedelta(seconds=15)
 ZONE = "Asia/Riyadh"
+SIDES = {"left", "right", "front", "rear"}
+SIDE_WINDOWS = 3
+SIDE_MARGIN = 25.0  # Prototype heuristic; percentage points, not confidence.
 
 st.set_page_config(page_title="EchoFlow", layout="wide")
 st.markdown("""
@@ -85,6 +89,33 @@ def groups(df):
     return ((df.status != df.status.shift()) | (t.diff() > MAX_GAP)).cumsum()
 
 
+def likely_side(df, placement):
+    """Return a configured side only when consecutive leak windows agree."""
+    if not isinstance(placement, (list, tuple)) or len(placement) != len(MICS):
+        return None
+    if any(not isinstance(side, str) or side not in SIDES for side in placement):
+        return None
+    directions = sorted(set(placement))
+    recent = df.tail(SIDE_WINDOWS)
+    if (len(directions) < 2 or len(recent) < SIDE_WINDOWS
+            or not recent.status.eq(LEAK).all()
+            or recent.created_at.duplicated().any()
+            or recent.created_at.diff().gt(pd.Timedelta(seconds=2.5)).any()
+            or not np.isfinite(recent[MICS].to_numpy(dtype=float)).all()):
+        return None
+    channels = {side: [mic for mic, mapped in zip(MICS, placement) if mapped == side]
+                for side in directions}
+    scores = pd.DataFrame({side: recent[mics].mean(axis=1) for side, mics in channels.items()})
+    winners = set()
+    for values in scores.to_dict("records"):
+        ranking = sorted(values, key=values.get, reverse=True)
+        top, runner_up = ranking[:2]
+        if values[top] - max(0.0, values[runner_up]) < SIDE_MARGIN:
+            return None
+        winners.add(top)
+    return next(iter(winners)) if len(winners) == 1 else None
+
+
 def status_banner(df, now):
     t = None if df.empty else df.created_at.iloc[-1]
     fresh = t is not None and now - t <= STALE
@@ -92,6 +123,9 @@ def status_banner(df, now):
     start = None
     if status == LEAK:
         kind, badge, title, detail = "leak", "Active alert", "Possible leak", "Inspect the area to confirm."
+        side = likely_side(df, st.secrets.get("ECHOFLOW_MIC_SIDES"))
+        if side is not None:
+            title = f"Possible leak on the {side} side"
         grp = groups(df)
         start = df.loc[grp == grp.iloc[-1], "created_at"].iloc[0]
         if start == df.created_at.iloc[0]:
@@ -111,6 +145,7 @@ def status_banner(df, now):
 
 def signal_chart(df, now):
     fig = go.Figure()
+    shapes, annotations = [], []
     df = df.copy()
     df["change"] = df[MICS].mean(axis=1, skipna=False)
     previous = None
@@ -120,15 +155,15 @@ def signal_chart(df, now):
         if status == LEAK:
             x0 = first.tz_convert(ZONE).tz_localize(None).isoformat()
             x1 = (last + pd.Timedelta(seconds=1)).tz_convert(ZONE).tz_localize(None).isoformat()
-            fig.add_shape(dict(type="rect", xref="x", yref="paper", x0=x0, x1=x1,
-                               y0=0, y1=1, fillcolor="#fdebed", line_width=0, layer="below"))
-            fig.add_shape(dict(type="line", xref="x", yref="paper", x0=x0, x1=x0, y0=0, y1=1,
+            shapes.append(dict(type="rect", xref="x", yref="paper", x0=x0, x1=x1,
+                               y0=0, y1=1, fillcolor="#fdebed", line=dict(width=0), layer="below"))
+            shapes.append(dict(type="line", xref="x", yref="paper", x0=x0, x1=x0, y0=0, y1=1,
                                line=dict(color=RED, dash="dot", width=1)))
             if first != df.created_at.iloc[0]:
-                fig.add_annotation(x=x0, y=0.96, xref="x", yref="paper", xanchor="right",
+                annotations.append(dict(x=x0, y=0.96, xref="x", yref="paper", xanchor="right",
                                    text=f"{local_time(first)} · Alert starts", showarrow=False,
                                    bgcolor="#fff", bordercolor="#edc7cc", borderpad=4,
-                                   font=dict(color="#7d2030", size=12))
+                                   font=dict(color="#7d2030", size=12)))
         points = part
         if previous is not None and first - previous.created_at.iloc[-1] <= MAX_GAP:
             points = pd.concat([previous.tail(1), part])
@@ -141,9 +176,10 @@ def signal_chart(df, now):
                                      showlegend=False, connectgaps=False))
         previous = part if status in {"Normal", LEAK} else None
     end = now.tz_convert(ZONE).tz_localize(None)
-    fig.add_shape(dict(type="line", xref="paper", yref="y", x0=0, x1=1, y0=0, y1=0,
+    shapes.append(dict(type="line", xref="paper", yref="y", x0=0, x1=1, y0=0, y1=0,
                        line=dict(color="#8ba3a2", dash="dash", width=1)))
     fig.update_layout(height=275, margin=dict(l=15, r=16, t=12, b=18),
+                      shapes=shapes, annotations=annotations,
                       paper_bgcolor="#fff", plot_bgcolor="#fff",
                       font=dict(color="#173139", size=13),
                       xaxis=dict(range=[end - pd.Timedelta(minutes=4), end], tickformat="%H:%M", showgrid=False),
