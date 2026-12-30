@@ -1,4 +1,4 @@
-streamlit
+streamlit>=1.37,<2
 pandas
 plotly
 numpy

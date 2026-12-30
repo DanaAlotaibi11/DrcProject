@@ -1,36 +1,10 @@
-import os
-from dotenv import load_dotenv
-from supabase import create_client
+"""Inspect the latest published EchoFlow row from the repository root."""
 
-load_dotenv()
+from supabase_gateway import connect
 
-url = os.getenv("SUPABASE_URL")
-key = os.getenv("SUPABASE_KEY")
-
-if not url or not key:
-    raise ValueError("Supabase URL or key is missing from the .env file")
-
-supabase = create_client(url, key)
-
-response = (
-    supabase.table("sensor_readings")
-    .select("*")
-    .order("created_at", desc=True)
-    .limit(1)
-    .execute()
-)
-
-if response.data:
-    latest = response.data[0]
-
-    print("Latest VibraFlow reading:")
-    print("Device:", latest["device_id"])
-    print("Microphone 1:", latest["mic1"])
-    print("Microphone 2:", latest["mic2"])
-    print("Microphone 3:", latest["mic3"])
-    print("Microphone 4:", latest["mic4"])
-    print("Vibration:", latest["vibration"])
-    print("Status:", latest["status"])
-    print("Time:", latest["created_at"])
-else:
-    print("No sensor readings found.")
+if __name__ == "__main__":
+    result = (connect().table("sensor_readings")
+              .select("device_id,status,created_at,mic1,mic2,mic3,mic4")
+              .eq("device_id", "EchoFlow-01")
+              .order("created_at", desc=True).limit(1).execute())
+    print(result.data[0] if result.data else "No EchoFlow readings found.")

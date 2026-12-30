@@ -11,8 +11,7 @@ the model learns from them.
   On a saved recording:
       python predict_leak.py --file dataset/raw/leak/S01_L07_leak.npz
 
-Nothing is saved and the dataset is not changed. Needs only numpy (+ pyserial
-for live mode). Uses the same features as train.py.
+The dataset is not changed. Live mode can optionally publish results to Supabase.
 """
 import argparse
 import sys
@@ -25,6 +24,7 @@ import numpy as np
 from pathlib import Path
 
 from train import MICS, WIN_S, features
+from telemetry import Publisher, channel_rms, percent_change
 
 MODEL_FILE = Path(__file__).parent / "model.npz"
 LIVE_WINDOWS = 5
@@ -86,7 +86,7 @@ def run_file(path, model):
         print("Recording does not contain a complete analysis window.")
 
 
-def run_live(port, baud, duration, model):
+def run_live(port, baud, duration, model, publisher=None, baseline=None, measure=False):
     from serial_link import LinkStats, open_port, start_reader
     ser = open_port(port, baud)
     q, stats, stop = Queue(maxsize=4096), LinkStats(), threading.Event()
@@ -95,7 +95,7 @@ def run_live(port, baud, duration, model):
     while not q.empty():
         q.get_nowait()
     print(f"\nListening on {port} for {duration:g} s ... make the new case now.\n")
-    buf, probs, t0 = [], [], time.monotonic()
+    buf, probs, measured, t0 = [], [], [], time.monotonic()
     fs = 8000.0
     try:
         while time.monotonic() - t0 < duration:
@@ -106,7 +106,12 @@ def run_live(port, baud, duration, model):
             data = np.concatenate(buf)
             n = int(WIN_S * fs)
             while len(data) >= n:
-                p = prob_of(data[:n], fs, model)
+                window = data[:n]
+                data = data[n:]
+                if measure:
+                    measured.append(channel_rms(window))
+                    continue
+                p = prob_of(window, fs, model)
                 probs.append(p)
                 if len(probs) < LIVE_WINDOWS:
                     print(f"[WARMUP] {len(probs)}/{LIVE_WINDOWS} windows received")
@@ -114,12 +119,24 @@ def run_live(port, baud, duration, model):
                     recent = float(np.mean(probs[-LIVE_WINDOWS:]))
                     status = "LEAK" if recent >= 0.5 else "NO LEAK"
                     print(f"[LIVE] window {len(probs)} | last {LIVE_WINDOWS} windows: {recent:.2f} | {status}")
-                data = data[n:]
+                    if publisher is not None:
+                        cloud_status = "Potential Leak" if status == "LEAK" else "Normal"
+                        publisher.publish(cloud_status, percent_change(channel_rms(window), baseline))
             buf = [data] if len(data) else []
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:
         stop.set(); reader.join(timeout=1.0); ser.close()
+    if measure:
+        if len(measured) < LIVE_WINDOWS:
+            print(f"Need at least {LIVE_WINDOWS} complete windows to measure the normal baseline.")
+            return
+        reference = np.median(measured, axis=0)
+        if not np.all(np.isfinite(reference) & (reference > 0)):
+            print("Normal baseline unavailable: check all microphone channels.")
+            return
+        print("Normal baseline: --baseline-rms " + " ".join(f"{x:.8g}" for x in reference))
+        return
     if not probs:
         print("No complete audio windows received. Check the port and Serial Monitor.")
     elif len(probs) < LIVE_WINDOWS:
@@ -134,8 +151,36 @@ if __name__ == "__main__":
     ap.add_argument("--port"); ap.add_argument("--baud", type=int, default=921600)
     ap.add_argument("--duration", type=float, default=10)
     ap.add_argument("--file")
+    ap.add_argument("--publish", action="store_true", help="Send live decisions to Supabase.")
+    ap.add_argument("--device-id", default="EchoFlow-01")
+    ap.add_argument("--baseline-rms", type=float, nargs=4, metavar="RMS")
+    ap.add_argument("--measure-baseline", action="store_true", help="Measure four channels with the system in a known normal state.")
     a = ap.parse_args()
     if not a.port and not a.file:
         ap.error("give --port COM4 (live) or --file path.npz")
-    model = train()
-    run_file(a.file, model) if a.file else run_live(a.port, a.baud, a.duration, model)
+    if (a.file and (a.publish or a.measure_baseline or a.baseline_rms)
+            or a.measure_baseline and (a.publish or a.baseline_rms)):
+        ap.error("Publishing and calibration are separate live-only modes.")
+    if a.baseline_rms and not all(np.isfinite(v) and v > 0 for v in a.baseline_rms):
+        ap.error("--baseline-rms requires four finite positive values.")
+    if a.publish and not a.device_id.strip():
+        ap.error("--device-id cannot be empty.")
+    model = None if a.measure_baseline else train()
+    publisher = None
+    if a.publish:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from cloud.supabase_gateway import connect, upload_reading
+
+        try:
+            client = connect()
+        except Exception as error:
+            ap.exit(1, f"Could not configure Supabase ({type(error).__name__}). Check the local .env and root requirements.\n")
+        publisher = Publisher(lambda **row: upload_reading(client, device_id=a.device_id, **row))
+    try:
+        if a.file:
+            run_file(a.file, model)
+        else:
+            run_live(a.port, a.baud, a.duration, model, publisher, a.baseline_rms, a.measure_baseline)
+    finally:
+        if publisher is not None:
+            publisher.close()

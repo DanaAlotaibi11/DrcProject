@@ -1,58 +1,33 @@
+"""Write EchoFlow model decisions to the existing Supabase table."""
+
+import math
 import os
-from dotenv import load_dotenv
-from supabase import create_client
-
-load_dotenv()
-
-URL = os.getenv("SUPABASE_URL")
-KEY = os.getenv("SUPABASE_KEY")
-
-if not URL or not KEY:
-    raise ValueError("Supabase credentials are missing from .env")
-
-supabase = create_client(URL, KEY)
+from pathlib import Path
 
 
-def upload_reading(
-    mic1=None,
-    mic2=None,
-    mic3=None,
-    mic4=None,
-    vibration=None,
-    status="Waiting",
-    device_id="VibraFlow-01"
-):
-    valid_statuses = {"Waiting", "Normal", "Potential Leak"}
+def connect():
+    from dotenv import load_dotenv
+    from supabase import create_client
 
-    if status not in valid_statuses:
-        raise ValueError(f"Invalid status: {status}")
-
-    reading = {
-        "device_id": device_id,
-        "mic1": mic1,
-        "mic2": mic2,
-        "mic3": mic3,
-        "mic4": mic4,
-        "vibration": vibration,
-        "status": status
-    }
-
-    response = (
-        supabase.table("sensor_readings")
-        .insert(reading)
-        .execute()
-    )
-
-    return response.data
+    root = Path(__file__).resolve().parents[1]
+    load_dotenv(root / ".env")
+    url = os.getenv("SUPABASE_URL")
+    key = os.getenv("SUPABASE_WRITE_KEY") or os.getenv("SUPABASE_KEY")
+    if not url or not key:
+        raise ValueError("Set SUPABASE_URL and SUPABASE_WRITE_KEY in the repository's local .env.")
+    return create_client(url, key)
 
 
-def get_latest_reading():
-    response = (
-        supabase.table("sensor_readings")
-        .select("*")
-        .order("created_at", desc=True)
-        .limit(1)
-        .execute()
-    )
-
-    return response.data[0] if response.data else None
+def upload_reading(client, *, device_id, status, readings=(None,) * 4, created_at=None):
+    if status not in {"Waiting", "Normal", "Potential Leak"}:
+        raise ValueError("Invalid detector status.")
+    if not device_id.strip() or len(readings) != 4:
+        raise ValueError("Provide a device ID and exactly four microphone values.")
+    row = {"device_id": device_id, "status": status}
+    for index, value in enumerate(readings, start=1):
+        if value is not None and not math.isfinite(value):
+            raise ValueError("Microphone values must be finite or null.")
+        row[f"mic{index}"] = None if value is None else round(float(value), 2)
+    if created_at is not None:
+        row["created_at"] = created_at
+    return client.table("sensor_readings").insert(row, returning="minimal").execute()
